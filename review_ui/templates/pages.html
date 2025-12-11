@@ -1,0 +1,17 @@
+<!-- review_ui/templates/pages.html -->
+{% extends "layout.html" %}
+{% block content %}
+  <h2>Pages ({{ page_count }})</h2>
+  <ul class="page-list">
+    {% for p in pages %}
+      <li>
+        <a href="{{ url_for('page_detail', page_index=p.page_index) }}">
+          Page {{ p.page_index }} ({{ p.width }}x{{ p.height }})
+        </a>
+      </li>
+    {% endfor %}
+  </ul>
+  <p>
+    <a href="{{ url_for('finish') }}">Finish & Save All</a>
+  </p>
+{% endblock %}

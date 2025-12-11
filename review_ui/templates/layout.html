@@ -1,0 +1,47 @@
+<!-- review_ui/templates/layout.html -->
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>OCR Review</title>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 0; padding: 0; }
+    header { background: #333; color: #fff; padding: 10px; }
+    main { padding: 10px 20px 40px; }
+    .flash { background: #ffeeba; padding: 8px 12px; margin-bottom: 10px; border-radius: 4px; }
+    .page-list a { text-decoration: none; }
+    .bbox {
+      position: absolute;
+      border: 1px solid red;
+      box-sizing: border-box;
+      pointer-events: none;
+    }
+    .page-container {
+      position: relative;
+      display: inline-block;
+      margin-bottom: 10px;
+    }
+    textarea {
+      width: 100%;
+      min-height: 40px;
+    }
+    table { border-collapse: collapse; width: 100%; }
+    th, td { border: 1px solid #ccc; padding: 4px; vertical-align: top; }
+  </style>
+</head>
+<body>
+  <header>
+    <h3>OCR Review Tool</h3>
+  </header>
+  <main>
+    {% with messages = get_flashed_messages() %}
+      {% if messages %}
+        {% for m in messages %}
+          <div class="flash">{{ m }}</div>
+        {% endfor %}
+      {% endif %}
+    {% endwith %}
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

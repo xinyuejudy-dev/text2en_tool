@@ -1,0 +1,9 @@
+paddleocr>=2.7.0
+paddlex>=2.0.0
+paddlepaddle>=2.6.0
+Pillow>=9.0.0
+PyMuPDF>=1.23.0
+img2pdf>=0.4.4
+Flask>=2.3.0
+openai>=1.6.0
+transformers>=4.39.0

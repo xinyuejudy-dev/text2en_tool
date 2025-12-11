@@ -1,0 +1,429 @@
+{% extends "layout.html" %}
+
+{% block content %}
+<h1>Page {{ page["page_index"] }}</h1>
+<p>
+  <a href="{{ url_for('index') }}">Back to pages</a>
+  &nbsp;|&nbsp;
+  Page {{ page["page_index"] + 1 }} / {{ total_pages }}
+</p>
+
+<div class="page-container" data-page-index="{{ page['page_index'] }}">
+  <!-- 左侧：文本列表 -->
+  <div class="left-panel">
+    <form method="post">
+      <table class="items-table">
+        <thead>
+          <tr>
+            <th style="width: 8%">ID</th>
+            <th style="width: 65%">Text (confirmed)</th>
+            <th style="width: 10%">Score</th>
+            <th style="width: 10%">Delete?</th>
+          </tr>
+        </thead>
+        <tbody id="items-tbody">
+          {% for item in page["items"] %}
+          <tr class="item-row"
+              data-item-id="{{ item['id'] }}">
+            <!-- 隐藏字段：id / page_index / bbox / score -->
+            <input type="hidden" name="items[{{ loop.index0 }}][id]" value="{{ item['id'] }}">
+            <input type="hidden" name="items[{{ loop.index0 }}][page_index]" value="{{ item['page_index'] }}">
+            <input
+              type="hidden"
+              name="items[{{ loop.index0 }}][bbox]"
+              value="{{ item['bbox']|tojson }}"
+              class="bbox-input"
+              data-item-id="{{ item['id'] }}"
+            >
+            <input type="hidden" name="items[{{ loop.index0 }}][score]" value="{{ item.get('score', 1.0) }}">
+
+            <td>{{ item["id"] }}</td>
+            <td>
+              <input
+                type="text"
+                name="items[{{ loop.index0 }}][confirmed_text]"
+                value="{{ item.get('confirmed_text') or item.get('text', '') }}"
+                style="width: 100%"
+              >
+            </td>
+            <td>{{ "%.3f"|format(item.get("score", 1.0)) }}</td>
+            <td style="text-align: center">
+              <input
+                type="checkbox"
+                name="items[{{ loop.index0 }}][deleted]"
+                value="1"
+                {% if item.get("deleted") %}checked{% endif %}
+              >
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+
+      <div style="margin-top: 10px;">
+        <button type="submit" name="action" value="save">Save this page</button>
+        &nbsp;
+        <button type="submit" name="action" value="finish">Finish &amp; Save All</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- 右侧：图片 + bbox overlay -->
+  <div class="right-panel">
+    <div style="margin-bottom: 8px;">
+      <button type="button" id="add-bbox-btn">Add bbox</button>
+    </div>
+
+    <div id="image-wrapper">
+      <img
+        id="page-image"
+        src="{{ url_for('page_image', page_index=page['page_index']) }}"
+        data-page-width="{{ page['width'] }}"
+        data-page-height="{{ page['height'] }}"
+        alt="Page {{ page['page_index'] }}"
+      >
+
+      {% for item in page["items"] %}
+      <div
+        class="bbox-overlay"
+        data-item-id="{{ item['id'] }}"
+        data-bbox='{{ item["bbox"] | tojson }}'
+      ></div>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+
+<style>
+  .page-container {
+    display: flex;
+    align-items: flex-start;
+    gap: 16px;
+  }
+
+  .left-panel {
+    flex: 0 0 40%;
+    max-width: 40%;
+    max-height: 80vh;
+    overflow: auto;
+    border: 1px solid #ddd;
+    padding: 8px;
+    box-sizing: border-box;
+    background-color: #fafafa;
+  }
+
+  .right-panel {
+    flex: 1;
+    max-height: 80vh;
+    overflow: auto;
+    border: 1px solid #ddd;
+    padding: 8px;
+    box-sizing: border-box;
+    background-color: #fff;
+  }
+
+  .items-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+  }
+
+  .items-table th,
+  .items-table td {
+    border: 1px solid #ccc;
+    padding: 4px;
+    vertical-align: middle;
+  }
+
+  .item-row.highlight {
+    background-color: #fff7bf;
+  }
+
+  #image-wrapper {
+    position: relative;
+    display: inline-block;
+  }
+
+  #page-image {
+    max-width: 100%;
+    height: auto;
+    display: block;
+  }
+
+  /* 默认 OCR 框：红色，鼠标为移动手势 */
+  .bbox-overlay {
+    position: absolute;
+    border: 1px solid rgba(255, 0, 0, 0.4);
+    pointer-events: auto;
+    box-sizing: border-box;
+    cursor: move;
+  }
+
+  .bbox-overlay.hovered {
+    border-color: red;
+    box-shadow: 0 0 6px red;
+  }
+
+  /* 用户新增 bbox：绿色 */
+  .bbox-overlay.new-box {
+    border-color: rgba(0, 160, 0, 0.7);
+  }
+
+  .bbox-overlay.new-box.hovered {
+    border-color: #00aa00;
+    box-shadow: 0 0 6px #00aa00;
+  }
+</style>
+
+<!-- 拖拽/缩放库 -->
+<script src="https://cdn.jsdelivr.net/npm/interactjs/dist/interact.min.js"></script>
+
+<script>
+  // 初始行数，用于给新增 bbox 分配 index
+  let nextItemIndex = {{ page["items"]|length }};
+  let newBoxCounter = 0;
+
+  function layoutBboxes() {
+    const img = document.getElementById("page-image");
+    if (!img) return;
+    const pageWidth = parseFloat(img.dataset.pageWidth || "0");
+    const pageHeight = parseFloat(img.dataset.pageHeight || "0");
+    if (!pageWidth || !pageHeight) return;
+
+    const displayWidth = img.clientWidth;
+    const displayHeight = img.clientHeight;
+    if (!displayWidth || !displayHeight) return;
+
+    const scaleX = displayWidth / pageWidth;
+    const scaleY = displayHeight / pageHeight;
+
+    img.dataset.scaleX = scaleX;
+    img.dataset.scaleY = scaleY;
+
+    document.querySelectorAll(".bbox-overlay").forEach(function (box) {
+      const raw = box.dataset.bbox;
+      if (!raw) return;
+      let bbox;
+      try {
+        bbox = JSON.parse(raw);
+      } catch (e) {
+        console.warn("bad bbox json", raw);
+        return;
+      }
+      if (!Array.isArray(bbox) || !bbox.length) return;
+
+      const xs = bbox.map(function (pt) { return pt[0]; });
+      const ys = bbox.map(function (pt) { return pt[1]; });
+      const x0 = Math.min.apply(null, xs);
+      const x1 = Math.max.apply(null, xs);
+      const y0 = Math.min.apply(null, ys);
+      const y1 = Math.max.apply(null, ys);
+
+      const left = x0 * scaleX;
+      const top = y0 * scaleY;
+      const width = (x1 - x0) * scaleX;
+      const height = (y1 - y0) * scaleY;
+
+      box.style.left = left + "px";
+      box.style.top = top + "px";
+      box.style.width = width + "px";
+      box.style.height = height + "px";
+    });
+  }
+
+  function highlightRowById(itemId) {
+    document.querySelectorAll(".item-row").forEach(function (row) {
+      if (itemId && row.dataset.itemId === itemId) {
+        row.classList.add("highlight");
+      } else {
+        row.classList.remove("highlight");
+      }
+    });
+  }
+
+  function attachHover(box) {
+    const id = box.dataset.itemId;
+    box.addEventListener("mouseenter", function () {
+      highlightRowById(id);
+      box.classList.add("hovered");
+    });
+    box.addEventListener("mouseleave", function () {
+      highlightRowById(null);
+      box.classList.remove("hovered");
+    });
+  }
+
+  function setupHover() {
+    document.querySelectorAll(".bbox-overlay").forEach(function (box) {
+      attachHover(box);
+    });
+  }
+
+  // 回写 bbox 到隐藏字段（原图坐标）
+  function updateHiddenBboxFromElement(box) {
+    const img = document.getElementById("page-image");
+    if (!img) return;
+
+    const scaleX = parseFloat(img.dataset.scaleX || "1");
+    const scaleY = parseFloat(img.dataset.scaleY || "1");
+
+    const left = parseFloat(box.style.left || "0");
+    const top = parseFloat(box.style.top || "0");
+    const width = parseFloat(box.style.width || "0");
+    const height = parseFloat(box.style.height || "0");
+
+    const x0 = left / scaleX;
+    const y0 = top / scaleY;
+    const x1 = (left + width) / scaleX;
+    const y1 = (top + height) / scaleY;
+
+    const bbox = [
+      [x0, y0],
+      [x1, y0],
+      [x1, y1],
+      [x0, y1],
+    ];
+
+    const itemId = box.dataset.itemId;
+    const input = document.querySelector('input.bbox-input[data-item-id="' + itemId + '"]');
+    if (input) {
+      const jsonStr = JSON.stringify(bbox);
+      input.value = jsonStr;
+      box.dataset.bbox = jsonStr;
+    }
+  }
+
+  function setupInteract() {
+    // 1）整框拖动（从任意位置按住就能拖）
+    interact(".bbox-overlay").draggable({
+      listeners: {
+        move(event) {
+          const target = event.target;
+          const left = (parseFloat(target.style.left || "0") + event.dx);
+          const top = (parseFloat(target.style.top || "0") + event.dy);
+          target.style.left = left + "px";
+          target.style.top = top + "px";
+          updateHiddenBboxFromElement(target);
+        },
+      },
+    });
+
+    // 2）边缘缩放
+    interact(".bbox-overlay").resizable({
+      edges: { left: true, right: true, top: true, bottom: true },
+      listeners: {
+        move(event) {
+          const target = event.target;
+          let left = parseFloat(target.style.left || "0");
+          let top = parseFloat(target.style.top || "0");
+
+          left += event.deltaRect.left;
+          top += event.deltaRect.top;
+
+          target.style.left = left + "px";
+          target.style.top = top + "px";
+          target.style.width = event.rect.width + "px";
+          target.style.height = event.rect.height + "px";
+
+          updateHiddenBboxFromElement(target);
+        },
+      },
+    });
+  }
+
+  // 新增一个 bbox + 左侧一行（新增框用绿色样式）
+  function addNewBbox() {
+    const img = document.getElementById("page-image");
+    const wrapper = document.getElementById("image-wrapper");
+    const tbody = document.getElementById("items-tbody");
+    const container = document.querySelector(".page-container");
+    if (!img || !wrapper || !tbody || !container) return;
+
+    const pageIndex = parseInt(container.dataset.pageIndex || "0");
+
+    const displayWidth = img.clientWidth;
+    const displayHeight = img.clientHeight;
+    if (!displayWidth || !displayHeight) return;
+
+    // 默认框：页面上方一块区域
+    const boxWidth = displayWidth * 0.25;
+    const boxHeight = displayHeight * 0.05;
+    const left = displayWidth * 0.1;
+    const top = displayHeight * 0.1;
+
+    const itemId = "p" + pageIndex + "_n" + newBoxCounter;
+    const rowIndex = nextItemIndex;
+    nextItemIndex += 1;
+    newBoxCounter += 1;
+
+    // 右侧：创建 overlay div（新增用 new-box 类 → 绿色）
+    const box = document.createElement("div");
+    box.className = "bbox-overlay new-box";
+    box.dataset.itemId = itemId;
+    box.style.left = left + "px";
+    box.style.top = top + "px";
+    box.style.width = boxWidth + "px";
+    box.style.height = boxHeight + "px";
+    wrapper.appendChild(box);
+
+    // 更新一次 bbox（写入 dataset.bbox，用于 hidden input 初始值）
+    updateHiddenBboxFromElement(box);
+    attachHover(box);
+
+    // 左侧：新增一行
+    const tr = document.createElement("tr");
+    tr.className = "item-row";
+    tr.dataset.itemId = itemId;
+
+    const bboxStr = box.dataset.bbox || "[]";
+
+    tr.innerHTML = `
+      <input type="hidden" name="items[${rowIndex}][id]" value="${itemId}">
+      <input type="hidden" name="items[${rowIndex}][page_index]" value="${pageIndex}">
+      <input type="hidden" name="items[${rowIndex}][bbox]" value='${bboxStr}'
+             class="bbox-input" data-item-id="${itemId}">
+      <input type="hidden" name="items[${rowIndex}][score]" value="1.0">
+
+      <td>${itemId}</td>
+      <td>
+        <input
+          type="text"
+          name="items[${rowIndex}][confirmed_text]"
+          value=""
+          style="width: 100%">
+      </td>
+      <td>1.000</td>
+      <td style="text-align: center">
+        <input type="checkbox" name="items[${rowIndex}][deleted]" value="1">
+      </td>
+    `;
+
+    tbody.appendChild(tr);
+  }
+
+  window.addEventListener("load", function () {
+    const img = document.getElementById("page-image");
+    if (!img) return;
+    const btn = document.getElementById("add-bbox-btn");
+
+    if (img.complete) {
+      layoutBboxes();
+      setupHover();
+      setupInteract();
+    } else {
+      img.addEventListener("load", function () {
+        layoutBboxes();
+        setupHover();
+        setupInteract();
+      });
+    }
+    if (btn) {
+      btn.addEventListener("click", addNewBbox);
+    }
+  });
+
+  window.addEventListener("resize", function () {
+    layoutBboxes();
+  });
+</script>
+{% endblock %}
